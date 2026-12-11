@@ -1,24 +1,61 @@
-name: Build AOD Plus
+name: Build and release AOD Plus
+
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    paths:
+      - '*.zip'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Unzip the project
+        run: |
+          set -e
+          ZIP=$(ls *.zip 2>/dev/null | head -n1 || true)
+          if [ -z "$ZIP" ]; then echo "::error::No .zip file found in the repo root. Upload the project zip next to .github/"; exit 1; fi
+          echo "Using $ZIP"
+          mkdir -p project
+          unzip -q -o "$ZIP" -d project
+          SETTINGS=$(find project -maxdepth 3 -name settings.gradle | head -n1)
+          if [ -z "$SETTINGS" ]; then echo "::error::settings.gradle not found inside $ZIP"; exit 1; fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
-      - run: gradle :app:assembleRelease --no-daemon
-      - run: cp app/build/outputs/apk/release/app-release.apk AodPlus.apk
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        run: gradle -p "$PROJECT_DIR" :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: cp "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk" "AodPlus-v${{ github.run_number }}.apk"
+
       - uses: actions/upload-artifact@v4
-        with: { name: AodPlus, path: AodPlus.apk }
-      - if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: AodPlus
+          path: AodPlus-v${{ github.run_number }}.apk
+
+      - name: Publish release
         uses: softprops/action-gh-release@v2
-        with: { files: AodPlus.apk }
+        with:
+          tag_name: v${{ github.run_number }}
+          name: AOD Plus v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: AodPlus-v${{ github.run_number }}.apk
+          generate_release_notes: true
+          make_latest: true
